@@ -1,0 +1,45 @@
+# Copied to .github/workflows/ in the releases repository by `bun run release:smoke-setup`.
+# Downloads the Windows zip from a draft release, launches it and runs smoke/smoke.mjs.
+name: Windows smoke test
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Draft release tag holding the Windows zip
+        required: true
+
+# Reading a draft release needs write access to contents.
+permissions:
+  contents: write
+
+jobs:
+  smoke:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Download the Windows build
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          gh release download "$env:TAG" --repo "$env:GITHUB_REPOSITORY" --pattern "*-windows-x64.zip" --dir build
+          Expand-Archive -Path (Get-ChildItem build/*.zip).FullName -DestinationPath app
+      - name: Install the test driver
+        working-directory: smoke
+        run: npm install --no-audit --no-fund
+      - name: Run the smoke test
+        shell: pwsh
+        run: node smoke/smoke.mjs "app/Message Duct-win32-x64/Message Duct.exe" screenshots
+      - name: Keep the screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: screenshots
+          if-no-files-found: ignore
