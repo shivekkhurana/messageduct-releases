@@ -94,7 +94,8 @@ try {
   assert.deepEqual(sent, { sent: true, id: 6, file: "Trip.zip" });
   const unpacked = path.join(profile, "unpacked");
   writeFileSync(path.join(profile, "sent.zip"), readFileSync(path.join(fake, "sent-file")));
-  execFileSync("powershell", ["-NoProfile", "-Command", `Expand-Archive -LiteralPath '${path.join(profile, "sent.zip")}' -DestinationPath '${unpacked}'`], { timeout: 60000 });
+  // PowerShell 7, as the runner uses: started from it, Windows PowerShell loads the wrong Archive module.
+  execFileSync("pwsh", ["-NoProfile", "-Command", `Expand-Archive -LiteralPath '${path.join(profile, "sent.zip")}' -DestinationPath '${unpacked}'`], { timeout: 60000 });
   assert.equal(readFileSync(path.join(unpacked, "Trip", "days", "plan.txt"), "utf8"), "plan");
 
   step("an attachment is saved with the Mark of the Web");
