@@ -3,7 +3,7 @@
 // It launches the packaged app with isolated user data and a fake Telegram, so it never contacts a
 // messaging service, then checks the window, the bundled wacli, a Telegram connection, pictures and the MCP endpoint.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import assert from "node:assert/strict";
@@ -74,7 +74,7 @@ try {
   };
   await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "smoke", version: "1.0.0" } });
   const names = (await rpc("tools/list")).tools.map(t => t.name);
-  for (const name of ["messageduct_get_version", "messageduct_list_connections", "telegram_list_chats", "telegram_get_image"]) {
+  for (const name of ["messageduct_get_version", "messageduct_list_connections", "telegram_list_chats", "telegram_get_image", "telegram_send_file", "telegram_download_file"]) {
     assert.ok(names.includes(name), `missing tool ${name}`);
   }
   assert.ok(!names.some(name => name.startsWith("imessage_") || name.startsWith("whatsapp_")), `unexpected tools: ${names}`);
@@ -86,6 +86,27 @@ try {
   assert.equal(picture[1].mimeType, "image/jpeg");
   assert.deepEqual([...Buffer.from(picture[1].data, "base64").subarray(0, 3)], [0xff, 0xd8, 0xff]);
 
+  step("a folder is sent as one zip on Windows");
+  const outbox = path.join(profile, "Message Duct Outbox");
+  mkdirSync(path.join(outbox, "Trip", "days"), { recursive: true });
+  writeFileSync(path.join(outbox, "Trip", "days", "plan.txt"), "plan");
+  const sent = JSON.parse((await tool("telegram_send_file", { to: "me", file: "Trip" }))[0].text);
+  assert.deepEqual(sent, { sent: true, id: 6, file: "Trip.zip" });
+  const unpacked = path.join(profile, "unpacked");
+  writeFileSync(path.join(profile, "sent.zip"), readFileSync(path.join(fake, "sent-file")));
+  execFileSync("powershell", ["-NoProfile", "-Command", `Expand-Archive -LiteralPath '${path.join(profile, "sent.zip")}' -DestinationPath '${unpacked}'`], { timeout: 60000 });
+  assert.equal(readFileSync(path.join(unpacked, "Trip", "days", "plan.txt"), "utf8"), "plan");
+
+  step("an attachment is saved with the Mark of the Web");
+  const saved = JSON.parse((await tool("telegram_download_file", { chatId: 1001, messageId: 1 }))[0].text);
+  assert.deepEqual([saved.saved, saved.name, saved.size, saved.quarantined], [true, "notes.txt", 12, true]);
+  assert.equal(saved.path, path.join(profile, "Message Duct Downloads", "notes.txt"));
+  assert.equal(readFileSync(saved.path, "utf8"), "fixture file");
+  assert.match(readFileSync(`${saved.path}:Zone.Identifier`, "utf8"), /ZoneId=3/);
+  const second = JSON.parse((await tool("telegram_download_file", { chatId: 1001, messageId: 1 }))[0].text);
+  assert.equal(second.name, "notes (2).txt");
+  assert.ok(existsSync(saved.path));
+
   step("setup finishes on Connections");
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("heading", { name: "Try it out" }).waitFor();
@@ -94,9 +115,11 @@ try {
   await page.getByRole("region", { name: "Connected", exact: true }).getByRole("button", { name: "Telegram" }).waitFor();
   await shot("6-connected");
 
-  step("Settings shows the Outbox without macOS permissions");
+  step("Settings shows the Outbox and Downloads without macOS permissions");
   await page.getByRole("link", { name: "Settings" }).first().click();
-  await page.getByRole("button", { name: "Open in File Explorer" }).waitFor();
+  for (const name of ["Outbox", "Downloads"]) {
+    await page.getByRole("region", { name }).getByRole("button", { name: "Open in File Explorer" }).waitFor();
+  }
   assert.equal(await page.getByText("Full Disk Access").count(), 0);
   await shot("7-settings");
   step("passed");
